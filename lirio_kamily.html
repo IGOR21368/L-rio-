@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="theme-color" content="#050816">
+<title>Um lírio para você</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #050816; }
+  body { font-family: Georgia, 'Times New Roman', serif; color: #fff; }
+  #scene { position: fixed; inset: 0; display: block; width: 100%; height: 100%; touch-action: none; }
+  .vignette { position: fixed; inset: 0; pointer-events: none; background: radial-gradient(ellipse at 50% 48%, transparent 25%, rgba(1,3,13,.34) 100%); }
+  #hint { position: fixed; left: 0; right: 0; bottom: max(22px, env(safe-area-inset-bottom)); text-align: center; padding: 0 18px; color: rgba(231,235,255,.62); font: 12px/1.5 system-ui, sans-serif; letter-spacing: .12em; opacity: 0; transition: opacity 2s; }
+  #message { position: fixed; left: 16px; right: 16px; top: 9%; text-align: center; font-size: clamp(20px, 5vw, 31px); line-height: 1.35; color: #fff9f0; text-shadow: 0 0 16px rgba(255,224,190,.38), 0 2px 18px #000; opacity: 0; transform: translateY(12px); transition: opacity 2.5s, transform 2.5s; pointer-events: none; }
+  #message.show { opacity: 1; transform: translateY(0); }
+  #loading { position: fixed; inset: 0; display: grid; place-items: center; color: rgba(255,255,255,.7); font: 13px system-ui,sans-serif; letter-spacing: .14em; transition: opacity 1s; }
+</style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+<div class="vignette"></div>
+<div id="message">Fizz essa flor pensando com você minha princesaaa</div>
+<div id="hint">TOQUE E ARRASTE PARA GIRAR</div>
+<div id="loading">PREPARANDO UMA SURPRESA...</div>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+
+const canvas = document.querySelector('#scene');
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x050816);
+scene.fog = new THREE.FogExp2(0x050816, 0.035);
+
+const camera = new THREE.PerspectiveCamera(34, innerWidth / innerHeight, 0.1, 100);
+camera.position.set(0, 1.2, 9.6);
+
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.15;
+
+scene.add(new THREE.HemisphereLight(0xb8c9ff, 0x17111e, 1.45));
+const keyLight = new THREE.DirectionalLight(0xffe9d7, 3.1);
+keyLight.position.set(-3, 6, 5);
+keyLight.castShadow = true;
+scene.add(keyLight);
+const rimLight = new THREE.PointLight(0x9aaeff, 22, 18);
+rimLight.position.set(3, 2, -3);
+scene.add(rimLight);
+const warmLight = new THREE.PointLight(0xffc8a3, 9, 10);
+warmLight.position.set(0, 2.5, 3);
+scene.add(warmLight);
+
+// Estrelas discretas no céu.
+const starGeo = new THREE.BufferGeometry();
+const starPositions = [];
+for (let i = 0; i < 420; i++) {
+  starPositions.push((Math.random() - .5) * 28, (Math.random() - .5) * 18, -5 - Math.random() * 12);
+}
+starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starPositions, 3));
+const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xcbd7ff, size: .025, transparent: true, opacity: .72 }));
+scene.add(stars);
+
+const flower = new THREE.Group();
+scene.add(flower);
+flower.position.y = -1.25;
+
+const petalMeshes = [];
+const revealMeshes = [];
+const whiteMat = new THREE.MeshPhysicalMaterial({
+  color: 0xf8f5ef, roughness: .34, metalness: 0, side: THREE.DoubleSide,
+  clearcoat: .28, clearcoatRoughness: .38, sheen: .55, sheenColor: new THREE.Color(0xffd9d8)
+});
+const pinkMat = new THREE.MeshPhysicalMaterial({
+  color: 0xf3c5cc, roughness: .4, side: THREE.DoubleSide, sheen: .7
+});
+const greenMat = new THREE.MeshStandardMaterial({ color: 0x315d42, roughness: .58, side: THREE.DoubleSide });
+const stemMat = new THREE.MeshStandardMaterial({ color: 0x426c4a, roughness: .6 });
+
+function makePetal(length, width, lift, cup, material) {
+  const segL = 44, segW = 20;
+  const positions = [], colors = [], indices = [];
+  for (let i = 0; i <= segL; i++) {
+    const t = i / segL;
+    const w = width * Math.pow(Math.sin(Math.PI * t), .78) * (0.72 + .28 * t);
+    for (let j = 0; j <= segW; j++) {
+      const u = j / segW * 2 - 1;
+      const x = u * w;
+      const y = length * t + lift * t * t;
+      const z = cup * (1 - u * u) * Math.sin(Math.PI * t) + .10 * Math.sin(t * Math.PI) * u * u;
+      positions.push(x, y, z);
+      const blush = Math.max(0, 1 - t * 4) * Math.max(0, 1 - Math.abs(u) * 1.5);
+      const c = new THREE.Color().setRGB(1, 1 - blush * .19, 1 - blush * .13);
+      colors.push(c.r, c.g, c.b);
+    }
+  }
+  for (let i = 0; i < segL; i++) for (let j = 0; j < segW; j++) {
+    const a = i * (segW + 1) + j, b = a + segW + 1;
+    indices.push(a, b, a + 1, b, b + 1, a + 1);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setIndex(indices); geo.computeVertexNormals();
+  const mat = material.clone(); mat.vertexColors = true;
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.castShadow = true; mesh.receiveShadow = true;
+  return mesh;
+}
+
+// Seis pétalas longas e levemente curvadas, como um lírio oriental.
+for (let i = 0; i < 6; i++) {
+  const p = makePetal(2.25, .57, .40, .22, whiteMat);
+  p.rotation.y = i * Math.PI / 3;
+  p.rotation.x = -.18;
+  p.rotation.z = (i % 2 === 0 ? -.13 : .13);
+  flower.add(p); petalMeshes.push(p); revealMeshes.push(p);
+}
+
+// Haste central.
+const stemCurve = new THREE.CatmullRomCurve3([
+  new THREE.Vector3(0, -3.8, 0), new THREE.Vector3(.04, -2.4, 0),
+  new THREE.Vector3(-.03, -.8, 0), new THREE.Vector3(0, .05, 0)
+]);
+const stem = new THREE.Mesh(new THREE.TubeGeometry(stemCurve, 48, .055, 10, false), stemMat);
+stem.castShadow = true; flower.add(stem); revealMeshes.push(stem);
+
+// Folhas lanceoladas.
+function makeLeaf() {
+  const geo = new THREE.BufferGeometry();
+  const pos = [], idx = [];
+  const n = 32;
+  for (let i = 0; i <= n; i++) {
+    const t = i / n, w = .34 * Math.pow(Math.sin(Math.PI * t), .9);
+    for (let j = 0; j <= 8; j++) {
+      const u = j / 8 * 2 - 1;
+      pos.push(u * w, t * 1.65, .13 * (1-u*u) * Math.sin(Math.PI*t));
+    }
+  }
+  for (let i=0;i<n;i++) for(let j=0;j<8;j++){const a=i*9+j,b=a+9;idx.push(a,b,a+1,b,b+1,a+1);}
+  geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3)); geo.setIndex(idx); geo.computeVertexNormals();
+  const m = new THREE.Mesh(geo, greenMat); m.castShadow=true; return m;
+}
+const leaf1 = makeLeaf(); leaf1.position.set(0,-2.65,0); leaf1.rotation.z = 1.0; leaf1.rotation.y=.3; flower.add(leaf1); revealMeshes.push(leaf1);
+const leaf2 = makeLeaf(); leaf2.position.set(0,-3.25,0); leaf2.rotation.z = -1.05; leaf2.rotation.y=-.25; flower.add(leaf2); revealMeshes.push(leaf2);
+
+// Filetes rosados suaves na base e estames.
+for (let i=0;i<6;i++) {
+  const stamen = new THREE.Group();
+  const curve = new THREE.CatmullRomCurve3([new THREE.Vector3(0,0,0),new THREE.Vector3(.10,.42,.08),new THREE.Vector3(.20,.78,.12)]);
+  const filament = new THREE.Mesh(new THREE.TubeGeometry(curve,18,.018,8,false), new THREE.MeshStandardMaterial({color:0xe7d7ad,roughness:.4}));
+  const anther = new THREE.Mesh(new THREE.CapsuleGeometry(.045,.20,4,8), new THREE.MeshStandardMaterial({color:0xb87838,roughness:.5}));
+  anther.position.set(.20,.82,.12); anther.rotation.z=-.22;
+  stamen.add(filament,anther); stamen.rotation.y=i*Math.PI/3; stamen.position.set(0,.08,0); flower.add(stamen); revealMeshes.push(filament,anther);
+}
+
+// Amostragem dos pontos sobre a superfície dos objetos para a revelação.
+flower.updateMatrixWorld(true);
+const cloud = [];
+const inverseFlowerMatrix = new THREE.Matrix4().copy(flower.matrixWorld).invert();
+for (const mesh of revealMeshes) {
+  if (!mesh.geometry?.attributes?.position) continue;
+  const attr = mesh.geometry.attributes.position;
+  const step = Math.max(1, Math.floor(attr.count / 850));
+  for (let i=0; i<attr.count; i+=step) {
+    const v = new THREE.Vector3().fromBufferAttribute(attr, i);
+    v.applyMatrix4(mesh.matrixWorld).applyMatrix4(inverseFlowerMatrix);
+    cloud.push(v.x, v.y, v.z);
+  }
+  mesh.visible = false;
+}
+const particleGeo = new THREE.BufferGeometry();
+const particlePositions = new Float32Array(cloud.length);
+particleGeo.setAttribute('position', new THREE.BufferAttribute(particlePositions,3));
+const particleMat = new THREE.PointsMaterial({ color: 0xfff4e9, size: .027, transparent: true, opacity: .95, sizeAttenuation: true });
+const particleCloud = new THREE.Points(particleGeo, particleMat);
+flower.add(particleCloud);
+
+// Partículas decorativas que flutuam ao redor depois da formação.
+const glowCount = 150, glowPos = new Float32Array(glowCount*3), glowVel = [];
+for(let i=0;i<glowCount;i++){
+  glowPos[i*3]=(Math.random()-.5)*4.8; glowPos[i*3+1]=(Math.random()-.5)*5.5;
+  glowPos[i*3+2]=(Math.random()-.5)*3;
+  glowVel.push(.002+Math.random()*.006);
+}
+const glowGeo=new THREE.BufferGeometry(); glowGeo.setAttribute('position',new THREE.BufferAttribute(glowPos,3));
+const glowPts=new THREE.Points(glowGeo,new THREE.PointsMaterial({color:0xffd9a6,size:.035,transparent:true,opacity:0,blending:THREE.AdditiveBlending}));
+scene.add(glowPts);
+
+const loading = document.querySelector('#loading');
+const message = document.querySelector('#message');
+const hint = document.querySelector('#hint');
+setTimeout(()=>{loading.style.opacity='0'; setTimeout(()=>loading.remove(),1100);},500);
+
+const start = performance.now();
+const revealDuration = 40000;
+const total = cloud.length / 3;
+let dragging=false, lastX=0, lastY=0, targetRotY=0, targetRotX=0, userInteractingUntil=0;
+let complete=false;
+
+function pointerDown(e){dragging=true;lastX=e.clientX;lastY=e.clientY;userInteractingUntil=performance.now()+4500;canvas.setPointerCapture?.(e.pointerId);}
+function pointerMove(e){
+  if(!dragging)return;
+  const dx=e.clientX-lastX,dy=e.clientY-lastY;lastX=e.clientX;lastY=e.clientY;
+  targetRotY += dx*.008; targetRotX += dy*.006;
+  targetRotX = THREE.MathUtils.clamp(targetRotX,-.75,.75);
+  userInteractingUntil=performance.now()+4500;
+}
+function pointerUp(){dragging=false;}
+canvas.addEventListener('pointerdown',pointerDown);
+canvas.addEventListener('pointermove',pointerMove);
+canvas.addEventListener('pointerup',pointerUp);
+canvas.addEventListener('pointercancel',pointerUp);
+
+const clock = new THREE.Clock();
+function animate(now){
+  requestAnimationFrame(animate);
+  const elapsed=now-start;
+  const progress=THREE.MathUtils.clamp(elapsed/revealDuration,0,1);
+  const visible=Math.floor(total*progress);
+  const arr=particleGeo.attributes.position.array;
+  // Ordem embaralhada determinística: pontos surgem espalhados pela flor inteira.
+  if(!animate.order){
+    animate.order=Array.from({length:total},(_,i)=>i);
+    let seed=1234567;
+    for(let i=animate.order.length-1;i>0;i--){seed=(seed*16807)%2147483647;const j=seed%(i+1);[animate.order[i],animate.order[j]]=[animate.order[j],animate.order[i]];}
+  }
+  const order=animate.order;
+  for(let i=0;i<visible;i++){
+    const src=order[i]*3, dst=i*3;
+    arr[dst]=cloud[src];arr[dst+1]=cloud[src+1];arr[dst+2]=cloud[src+2];
+  }
+  particleGeo.setDrawRange(0,visible);
+  particleGeo.attributes.position.needsUpdate=true;
+
+  if(progress>=1 && !complete){
+    complete=true;
+    setTimeout(()=>{message.classList.add('show');hint.style.opacity='1';},450);
+    // Os pontos desaparecem suavemente e revelam a flor sólida.
+    const fadeStart=now;
+    const fade=()=>{
+      const t=Math.min(1,(performance.now()-fadeStart)/2600);
+      particleMat.opacity=1-t;
+      petalMeshes.forEach(m=>m.material.opacity=1);
+      if(t<1)requestAnimationFrame(fade); else particleCloud.visible=false;
+    };
+    requestAnimationFrame(fade);
+    revealMeshes.forEach(m=>{ m.visible=true; if(m.material) {m.material.transparent=true; m.material.opacity=1;} });
+  }
+
+  const idle = now > userInteractingUntil && !dragging;
+  if(idle) targetRotY += .0024;
+  flower.rotation.y += (targetRotY-flower.rotation.y)*.08;
+  flower.rotation.x += (targetRotX-flower.rotation.x)*.08;
+  flower.position.y = -1.25 + Math.sin(now*.00065)*.045;
+
+  const g=glowGeo.attributes.position.array;
+  for(let i=0;i<glowCount;i++){
+    g[i*3+1] += glowVel[i];
+    if(g[i*3+1]>3.5)g[i*3+1]=-3.5;
+  }
+  glowGeo.attributes.position.needsUpdate=true;
+  glowPts.material.opacity=complete?.72:0;
+  stars.rotation.y=Math.sin(now*.000025)*.025;
+  renderer.render(scene,camera);
+}
+requestAnimationFrame(animate);
+
+addEventListener('resize',()=>{
+  camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+});
+</script>
+</body>
+</html>
